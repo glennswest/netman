@@ -51,6 +51,16 @@ Each server N gets:
 - Use `pdnsutil` for DNS changes
 - Use `rec_control wipe-cache <name>` to clear cache after changes
 
+## Critical DNS Entries (DO NOT CHANGE)
+
+| Hostname | IP | Notes |
+|----------|-----|-------|
+| network.g10.lo | 192.168.10.201 | netman container - MUST be .201 |
+| console.g11.lo | 192.168.11.200 | console container |
+| pxe.g10.lo | 192.168.10.200 | PXE server |
+
+**WARNING**: Containers are ALWAYS in the 200+ range. Never set these DNS entries to low IPs like .3
+
 ## Deploy Script
 
 `deploy_network.py` handles building and deploying the container to rose.
