@@ -95,6 +95,7 @@ func Load() *Config {
 				Routers        []RouterConfig `json:"routers"`
 				Switches       []SwitchConfig `json:"switches"`
 				StaticNetworks []string       `json:"static_networks"`
+				DNSServer      string         `json:"dns_server"`
 			}
 			if err := json.Unmarshal(data, &fileConfig); err == nil {
 				if len(fileConfig.Routers) > 0 {
@@ -104,6 +105,9 @@ func Load() *Config {
 					cfg.Switches = fileConfig.Switches
 				}
 				cfg.StaticNetworks = fileConfig.StaticNetworks
+				if fileConfig.DNSServer != "" {
+					cfg.DefaultDNSServer = fileConfig.DNSServer
+				}
 			}
 		}
 	}
