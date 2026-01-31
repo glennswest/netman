@@ -5,3 +5,4 @@ data/
 *.db-shm
 *.tar
 config.json
+mkpod.log
