@@ -26,11 +26,13 @@ type routerConnection struct {
 }
 
 type Scanner struct {
-	cfg      *config.Config
-	db       *models.DB
-	routers  map[string]*routerConnection
-	networks map[string]bool // discovered networks
-	netMu    sync.RWMutex
+	cfg             *config.Config
+	db              *models.DB
+	routers         map[string]*routerConnection
+	networks        map[string]bool // discovered networks
+	netMu           sync.RWMutex
+	switchScanner   *SwitchScanner
+	autoProvisioner *AutoProvisioner
 }
 
 func New(cfg *config.Config, db *models.DB) *Scanner {
@@ -51,6 +53,10 @@ func New(cfg *config.Config, db *models.DB) *Scanner {
 		s.networks[cidr] = true
 	}
 
+	// Initialize switch scanner and auto-provisioner
+	s.switchScanner = NewSwitchScanner(cfg, db)
+	s.autoProvisioner = NewAutoProvisioner(db, cfg.DefaultDNSServer, s.switchScanner)
+
 	return s
 }
 
@@ -60,6 +66,26 @@ func (s *Scanner) Run(ctx context.Context) {
 	go s.pingScanLoop(ctx)
 	go s.dnsScanLoop(ctx)
 	go s.switchScanLoop(ctx)
+	go s.autoProvisionLoop(ctx)
+}
+
+func (s *Scanner) autoProvisionLoop(ctx context.Context) {
+	// Wait for initial switch scan to complete
+	time.Sleep(60 * time.Second)
+
+	s.autoProvisioner.CheckForNewServers()
+
+	ticker := time.NewTicker(30 * time.Second)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			s.autoProvisioner.CheckForNewServers()
+		}
+	}
 }
 
 func (s *Scanner) dhcpScanLoop(ctx context.Context) {
@@ -578,4 +604,9 @@ func (s *Scanner) GetNetworks() []string {
 // GetDNSServer returns the configured DNS server
 func (s *Scanner) GetDNSServer() string {
 	return s.cfg.DefaultDNSServer
+}
+
+// TriggerAutoProvision triggers a manual check for new servers
+func (s *Scanner) TriggerAutoProvision() {
+	go s.autoProvisioner.CheckForNewServers()
 }

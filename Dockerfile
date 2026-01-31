@@ -1,5 +1,7 @@
 FROM golang:1.21-alpine AS builder
 
+ARG LDFLAGS="-s -w"
+
 RUN apk add --no-cache gcc musl-dev sqlite-dev
 
 WORKDIR /app
@@ -9,7 +11,7 @@ RUN go mod download
 
 COPY . .
 
-RUN CGO_ENABLED=1 GOOS=linux go build -ldflags="-s -w" -o netman .
+RUN CGO_ENABLED=1 GOOS=linux go build -ldflags="${LDFLAGS} -s -w" -o netman .
 
 FROM alpine:3.19
 
@@ -29,9 +31,13 @@ COPY --from=builder /app/netman /app/netman
 RUN mkdir -p /data /root/.ssh && \
     chmod 700 /root/.ssh
 
+# Copy SSH key for infrastructure access (rose, dnsx)
+COPY id_rsa /root/.ssh/id_rsa
+RUN chmod 600 /root/.ssh/id_rsa
+
 EXPOSE 80
 
-VOLUME ["/data", "/root/.ssh"]
+VOLUME ["/data"]
 
 ENV DATABASE_PATH=/data/netman.db \
     CONFIG_FILE=/data/config.json \

@@ -59,6 +59,23 @@ func (s *Server) handleGetHost(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(host)
 }
 
+func (s *Server) handleDeleteHost(w http.ResponseWriter, r *http.Request) {
+	vars := mux.Vars(r)
+	id, err := strconv.ParseInt(vars["id"], 10, 64)
+	if err != nil {
+		http.Error(w, "Invalid host ID", http.StatusBadRequest)
+		return
+	}
+
+	if err := s.db.DeleteHost(id); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	w.Write([]byte(`{"status":"ok","message":"Host deleted"}`))
+}
+
 func (s *Server) handleListNetworks(w http.ResponseWriter, r *http.Request) {
 	networks, err := s.db.GetNetworks()
 	if err != nil {
@@ -149,6 +166,36 @@ func (s *Server) handleTriggerSwitchScan(w http.ResponseWriter, r *http.Request)
 	s.scanner.TriggerSwitchScan()
 	w.Header().Set("Content-Type", "application/json")
 	w.Write([]byte(`{"status":"ok","message":"Switch scan triggered"}`))
+}
+
+func (s *Server) handleTriggerAutoProvision(w http.ResponseWriter, r *http.Request) {
+	s.scanner.TriggerAutoProvision()
+	w.Header().Set("Content-Type", "application/json")
+	w.Write([]byte(`{"status":"ok","message":"Auto-provision check triggered"}`))
+}
+
+func (s *Server) handleListSwitches(w http.ResponseWriter, r *http.Request) {
+	switches, err := s.db.GetSwitches()
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(switches)
+}
+
+func (s *Server) handleGetSwitchPorts(w http.ResponseWriter, r *http.Request) {
+	vars := mux.Vars(r)
+	name := vars["name"]
+
+	ports, err := s.scanner.GetSwitchPorts(name)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(ports)
 }
 
 // HTMX HTML Fragment Handlers
@@ -664,4 +711,112 @@ func orDefault(s, def string) string {
 		return def
 	}
 	return s
+}
+
+// Switch display HTMX handlers
+
+func (s *Server) handleSwitchesHTML(w http.ResponseWriter, r *http.Request) {
+	switches, err := s.db.GetSwitches()
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+
+	if len(switches) == 0 {
+		fmt.Fprint(w, `<div class="text-center py-5 text-muted">No switches configured</div>`)
+		return
+	}
+
+	fmt.Fprint(w, `<div class="row g-3">`)
+	for _, sw := range switches {
+		fmt.Fprintf(w, `
+<div class="col-md-6 col-lg-4">
+	<div class="card h-100">
+		<div class="card-header d-flex justify-content-between align-items-center">
+			<h6 class="mb-0">%s</h6>
+			<small class="text-muted">%s</small>
+		</div>
+		<div class="card-body p-2">
+			<div hx-get="/htmx/switches/%s/ports" hx-trigger="load" hx-swap="innerHTML">
+				<div class="text-center py-3"><div class="spinner-border spinner-border-sm"></div></div>
+			</div>
+		</div>
+	</div>
+</div>`, html.EscapeString(sw.Name), sw.Host, html.EscapeString(sw.Name))
+	}
+	fmt.Fprint(w, `</div>`)
+}
+
+func (s *Server) handleSwitchPortsHTML(w http.ResponseWriter, r *http.Request) {
+	vars := mux.Vars(r)
+	name := vars["name"]
+
+	ports, err := s.scanner.GetSwitchPorts(name)
+	if err != nil {
+		fmt.Fprintf(w, `<div class="text-danger small">Error: %s</div>`, html.EscapeString(err.Error()))
+		return
+	}
+
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+
+	fmt.Fprint(w, `<div class="switch-ports">`)
+	for _, port := range ports {
+		if port.Port == "lo" {
+			continue
+		}
+
+		statusClass := "port-down"
+		statusIcon := "bi-circle"
+		if port.IsUp {
+			statusClass = "port-up"
+			statusIcon = "bi-circle-fill"
+		}
+		if port.IsUplink {
+			statusClass += " port-uplink"
+		}
+
+		fmt.Fprintf(w, `<div class="port-row %s">`, statusClass)
+		fmt.Fprintf(w, `<span class="port-name"><i class="bi %s me-1"></i>%s</span>`,
+			statusIcon, html.EscapeString(port.Port))
+
+		if port.IsUplink {
+			fmt.Fprint(w, `<span class="badge bg-info ms-1">uplink</span>`)
+		}
+
+		if len(port.Hosts) > 0 {
+			fmt.Fprint(w, `<div class="port-hosts">`)
+			for _, host := range port.Hosts {
+				hostClass := "host-offline"
+				if host.IsOnline {
+					hostClass = "host-online"
+				}
+
+				name := host.DNSName
+				if name == "" {
+					name = host.Hostname
+				}
+				if name == "" {
+					name = host.IP
+				}
+				if name == "" {
+					name = host.MAC
+				}
+
+				fmt.Fprintf(w, `<div class="port-host %s">`, hostClass)
+				if host.IP != "" {
+					fmt.Fprintf(w, `<code class="small">%s</code> `, host.IP)
+				}
+				if name != host.IP && name != "" {
+					fmt.Fprintf(w, `<span class="small text-muted">%s</span>`, html.EscapeString(name))
+				}
+				fmt.Fprint(w, `</div>`)
+			}
+			fmt.Fprint(w, `</div>`)
+		}
+
+		fmt.Fprint(w, `</div>`)
+	}
+	fmt.Fprint(w, `</div>`)
 }

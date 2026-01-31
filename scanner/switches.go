@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"regexp"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -51,6 +52,35 @@ const (
 // Global uplink cache
 var uplinkPortCache = &uplinkCache{
 	uplinks: make(map[string]map[string]bool),
+}
+
+// SwitchScanner provides access to switch scanning functionality
+type SwitchScanner struct {
+	cfg      *config.Config
+	db       *models.DB
+	macCache sync.Map // switch name -> map[port][]mac
+}
+
+// NewSwitchScanner creates a new SwitchScanner instance
+func NewSwitchScanner(cfg *config.Config, db *models.DB) *SwitchScanner {
+	return &SwitchScanner{
+		cfg: cfg,
+		db:  db,
+	}
+}
+
+// GetMACTableForSwitch returns the MAC table for a specific switch
+// Returns map[portName][]macAddress
+func (ss *SwitchScanner) GetMACTableForSwitch(switchName string) map[string][]string {
+	if cached, ok := ss.macCache.Load(switchName); ok {
+		return cached.(map[string][]string)
+	}
+	return nil
+}
+
+// StoreMACTable stores MAC table data for a switch
+func (ss *SwitchScanner) StoreMACTable(switchName string, data map[string][]string) {
+	ss.macCache.Store(switchName, data)
 }
 
 func (s *Scanner) switchScanLoop(ctx context.Context) {
@@ -244,6 +274,9 @@ func (s *Scanner) scanSwitch(sw config.SwitchConfig) {
 
 	s.db.AddLog("info", "switch", fmt.Sprintf("Switch %s: found %d MAC entries", sw.Name, len(macTable)))
 
+	// Build port -> MAC list for auto-provisioner
+	portMACTable := make(map[string][]string)
+
 	// Update hosts with switch/port info
 	skippedUplinks := 0
 	updatedHosts := 0
@@ -259,18 +292,24 @@ func (s *Scanner) scanSwitch(sw config.SwitchConfig) {
 			portName = name
 		}
 
+		// Store in port MAC table for auto-provisioner
+		normalizedMAC := normalizeMACForDB(mac)
+		portMACTable[portName] = append(portMACTable[portName], normalizedMAC)
+
 		// Skip uplink ports - these show upstream devices, not directly connected hosts
 		if isUplinkPort(sw.Name, portName) {
 			skippedUplinks++
 			continue
 		}
 
-		// Normalize MAC format
-		normalizedMAC := normalizeMACForDB(mac)
-
 		// Update host record
 		s.db.UpdateHostSwitchPort(normalizedMAC, sw.Name, portName)
 		updatedHosts++
+	}
+
+	// Store MAC table for auto-provisioner
+	if s.switchScanner != nil {
+		s.switchScanner.StoreMACTable(sw.Name, portMACTable)
 	}
 
 	s.db.AddLog("debug", "switch", fmt.Sprintf("Switch %s: updated %d hosts, skipped %d on uplink ports", sw.Name, updatedHosts, skippedUplinks))
@@ -419,4 +458,141 @@ func normalizeMACForDB(mac string) string {
 // TriggerSwitchScan triggers a manual switch scan
 func (s *Scanner) TriggerSwitchScan() {
 	go s.scanAllSwitches()
+}
+
+// SwitchPortInfo holds information about a switch port
+type SwitchPortInfo struct {
+	Port      string   `json:"port"`
+	IfIndex   int      `json:"if_index"`
+	IsUp      bool     `json:"is_up"`
+	IsUplink  bool     `json:"is_uplink"`
+	MACs      []string `json:"macs,omitempty"`
+	Hosts     []PortHostInfo `json:"hosts,omitempty"`
+}
+
+// PortHostInfo holds host information for a port
+type PortHostInfo struct {
+	MAC      string `json:"mac"`
+	IP       string `json:"ip,omitempty"`
+	Hostname string `json:"hostname,omitempty"`
+	DNSName  string `json:"dns_name,omitempty"`
+	IsOnline bool   `json:"is_online"`
+}
+
+// GetSwitchPorts returns detailed port information for a switch
+func (s *Scanner) GetSwitchPorts(switchName string) ([]SwitchPortInfo, error) {
+	var swConfig *config.SwitchConfig
+	for _, sw := range s.cfg.Switches {
+		if sw.Name == switchName {
+			swConfig = &sw
+			break
+		}
+	}
+	if swConfig == nil {
+		return nil, fmt.Errorf("switch not found: %s", switchName)
+	}
+
+	// Connect via SNMP
+	snmp := &gosnmp.GoSNMP{
+		Target:    swConfig.Host,
+		Port:      161,
+		Community: swConfig.Community,
+		Version:   gosnmp.Version2c,
+		Timeout:   time.Duration(10) * time.Second,
+		Retries:   2,
+	}
+
+	if err := snmp.Connect(); err != nil {
+		return nil, fmt.Errorf("SNMP connect failed: %v", err)
+	}
+	defer snmp.Conn.Close()
+
+	// Get interface names and status
+	ifNames := s.getInterfaceNames(snmp)
+	ifStatus := s.getInterfaceStatus(snmp)
+
+	// Get port to interface mappings
+	portToIfIndex := s.getBridgePortMappings(snmp)
+
+	// Get MAC table
+	macTable := s.getMACAddressTable(snmp)
+
+	// Build port -> MAC list
+	portMACs := make(map[int][]string)
+	for mac, bridgePort := range macTable {
+		ifIndex := bridgePort
+		if idx, ok := portToIfIndex[bridgePort]; ok {
+			ifIndex = idx
+		}
+		portMACs[ifIndex] = append(portMACs[ifIndex], normalizeMACForDB(mac))
+	}
+
+	// Build port info list
+	var ports []SwitchPortInfo
+	for ifIndex, name := range ifNames {
+		// Skip loopback and bridge interfaces
+		if name == "lo" || strings.HasPrefix(name, "bridge") {
+			continue
+		}
+
+		isUp := ifStatus[ifIndex]
+		isUplink := isUplinkPort(switchName, name)
+		macs := portMACs[ifIndex]
+
+		// Get host info for each MAC
+		var hosts []PortHostInfo
+		for _, mac := range macs {
+			host, err := s.db.GetHostByMAC(mac)
+			if err == nil && host != nil {
+				hosts = append(hosts, PortHostInfo{
+					MAC:      mac,
+					IP:       host.IPAddress,
+					Hostname: host.Hostname,
+					DNSName:  host.DNSName,
+					IsOnline: host.IsOnline,
+				})
+			} else {
+				hosts = append(hosts, PortHostInfo{MAC: mac})
+			}
+		}
+
+		ports = append(ports, SwitchPortInfo{
+			Port:     name,
+			IfIndex:  ifIndex,
+			IsUp:     isUp,
+			IsUplink: isUplink,
+			MACs:     macs,
+			Hosts:    hosts,
+		})
+	}
+
+	// Sort by interface name
+	sort.Slice(ports, func(i, j int) bool {
+		return ports[i].Port < ports[j].Port
+	})
+
+	return ports, nil
+}
+
+func (s *Scanner) getInterfaceStatus(snmp *gosnmp.GoSNMP) map[int]bool {
+	status := make(map[int]bool)
+
+	// ifOperStatus OID
+	const oidIfOperStatus = ".1.3.6.1.2.1.2.2.1.8"
+
+	snmp.Walk(oidIfOperStatus, func(pdu gosnmp.SnmpPDU) error {
+		idx := extractIndex(pdu.Name, oidIfOperStatus)
+		if idx > 0 {
+			// 1 = up, 2 = down
+			switch v := pdu.Value.(type) {
+			case int:
+				status[idx] = v == 1
+			case uint:
+				status[idx] = v == 1
+			}
+		}
+		return nil
+	})
+
+	return status
 }

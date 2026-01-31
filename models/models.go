@@ -650,6 +650,16 @@ func (db *DB) DeleteContainerReservation(name string) error {
 	return err
 }
 
+func (db *DB) DeleteHost(id int64) error {
+	_, err := db.Exec(`DELETE FROM hosts WHERE id = ?`, id)
+	return err
+}
+
+func (db *DB) DeleteHostByIP(ip, network string) error {
+	_, err := db.Exec(`DELETE FROM hosts WHERE ip_address = ? AND network = ?`, ip, network)
+	return err
+}
+
 func (db *DB) GetAllContainerReservations() ([]ContainerReservation, error) {
 	rows, err := db.Query(`SELECT id, name, ip, network, mac, created_at FROM container_reservations ORDER BY network, ip`)
 	if err != nil {

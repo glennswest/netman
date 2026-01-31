@@ -540,3 +540,72 @@ code {
 .x-icon {
     color: var(--text-secondary);
 }
+
+/* Switch Ports Display */
+.switch-ports {
+    font-size: 0.8125rem;
+}
+
+.port-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.375rem 0.5rem;
+    border-bottom: 1px solid var(--border-color);
+}
+
+.port-row:last-child {
+    border-bottom: none;
+}
+
+.port-row.port-down {
+    opacity: 0.5;
+}
+
+.port-row.port-up {
+    background-color: rgba(63, 185, 80, 0.05);
+}
+
+.port-row.port-uplink {
+    background-color: rgba(88, 166, 255, 0.1);
+}
+
+.port-name {
+    font-family: monospace;
+    font-weight: 500;
+    min-width: 120px;
+}
+
+.port-name i {
+    font-size: 0.5rem;
+}
+
+.port-row.port-up .port-name i {
+    color: var(--accent-green);
+}
+
+.port-row.port-down .port-name i {
+    color: var(--text-secondary);
+}
+
+.port-hosts {
+    flex: 1;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.25rem 0.75rem;
+}
+
+.port-host {
+    display: flex;
+    align-items: center;
+    gap: 0.25rem;
+}
+
+.port-host.host-online code {
+    color: var(--accent-green);
+}
+
+.port-host.host-offline code {
+    color: var(--text-secondary);
+}

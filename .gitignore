@@ -8,3 +8,4 @@ config.json
 mkpod.log
 netman-arm64
 venv/
+id_rsa
