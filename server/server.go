@@ -62,7 +62,7 @@ func (s *Server) setupRoutes() {
 	htmx.HandleFunc("/hosts/{id}", s.handleHostDetailHTML).Methods("GET")
 	htmx.HandleFunc("/networks", s.handleNetworksHTML).Methods("GET")
 	htmx.HandleFunc("/networks-summary", s.handleNetworksSummaryHTML).Methods("GET")
-	htmx.HandleFunc("/networks/{cidr}/hosts", s.handleNetworkHostsHTML).Methods("GET")
+	htmx.HandleFunc("/networks/hosts", s.handleNetworkHostsHTML).Methods("GET")
 	htmx.HandleFunc("/activities", s.handleActivitiesHTML).Methods("GET")
 	htmx.HandleFunc("/logs", s.handleLogsHTML).Methods("GET")
 

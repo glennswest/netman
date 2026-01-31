@@ -360,11 +360,11 @@ func (s *Server) handleNetworksHTML(w http.ResponseWriter, r *http.Request) {
 			onlinePercent = (n.OnlineCount * 100) / n.HostCount
 		}
 
-		escapedCIDR := url.PathEscape(n.CIDR)
+		escapedCIDR := url.QueryEscape(n.CIDR)
 
 		fmt.Fprintf(w, `
 <div class="col-md-6 col-lg-4">
-	<div class="network-card" hx-get="/htmx/networks/%s/hosts" hx-target="#networks-content" hx-swap="innerHTML">
+	<div class="network-card" hx-get="/htmx/networks/hosts?cidr=%s" hx-target="#networks-content" hx-swap="innerHTML">
 		<div class="network-name">%s</div>
 		<div class="network-cidr">%s</div>
 		<div class="network-stats">
@@ -413,8 +413,7 @@ func (s *Server) handleNetworksSummaryHTML(w http.ResponseWriter, r *http.Reques
 }
 
 func (s *Server) handleNetworkHostsHTML(w http.ResponseWriter, r *http.Request) {
-	vars := mux.Vars(r)
-	cidr, _ := url.PathUnescape(vars["cidr"])
+	cidr := r.URL.Query().Get("cidr")
 
 	network, err := s.db.GetNetwork(cidr)
 	if err != nil {
