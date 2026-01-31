@@ -97,3 +97,14 @@ The baremetalservices running on servers use these endpoints (NOT /api/info):
 - `GET /ipmi` - Get IPMI configuration
 - `GET /system` - Get hostname and system info
 - `POST /ipmi/reset` - Reset IPMI to admin/admin with DHCP
+
+## PXE Image Dependencies (baremetalservices/pxeimage)
+
+ipmitool requires these packages:
+- `ipmitool-1.8.19-r1.apk` (community)
+- `libcrypto3-3.3.6-r0.apk` (main)
+- `readline-8.2.10-r0.apk` (main)
+- `libncursesw-6.4_p20240420-r2.apk` (main) - NOT ncursesw or ncurses-libs
+- IPMI kernel modules from `linux-lts-6.6.121-r0.apk` (extract only lib/modules/*/kernel/drivers/char/ipmi/*)
+
+**Test on live server before rebuilding**: SSH to the PXE-booted server and install packages there first to verify dependencies.
