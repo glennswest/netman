@@ -1,0 +1,52 @@
+name: network.gw.lo
+image: netman
+build:
+  context: .
+  dockerfile: Dockerfile
+
+# Container configuration
+hostname: network
+domainname: gw.lo
+
+# Environment variables
+environment:
+  TZ: America/Chicago
+  PORT: "8080"
+  DATABASE_PATH: /data/netman.db
+  ROUTER_HOST: "192.168.1.1"
+  ROUTER_USER: admin
+  ROUTER_KEY_FILE: /root/.ssh/id_rsa
+  DNS_SERVER: dnsx.gw.lo
+  NETWORKS: "192.168.1.0/24,10.0.0.0/24"
+  DHCP_SCAN_INTERVAL: "300"
+  PING_SCAN_INTERVAL: "60"
+  DNS_CHECK_INTERVAL: "300"
+
+# Port mappings
+ports:
+  - "8080:8080"
+
+# Volume mounts
+volumes:
+  - ./data:/data
+  - ~/.ssh/id_rsa:/root/.ssh/id_rsa:ro
+
+# Network configuration
+networks:
+  - name: bridge
+
+# Health check
+healthcheck:
+  test: ["CMD", "wget", "-q", "--spider", "http://localhost:8080/"]
+  interval: 30s
+  timeout: 10s
+  retries: 3
+
+# Restart policy
+restart: unless-stopped
+
+# Resource limits
+resources:
+  limits:
+    memory: 256M
+    cpus: "0.5"
