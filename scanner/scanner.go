@@ -574,3 +574,8 @@ func (s *Scanner) GetNetworks() []string {
 	}
 	return networks
 }
+
+// GetDNSServer returns the configured DNS server
+func (s *Scanner) GetDNSServer() string {
+	return s.cfg.DefaultDNSServer
+}

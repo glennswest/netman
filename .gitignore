@@ -6,3 +6,5 @@ data/
 *.tar
 config.json
 mkpod.log
+netman-arm64
+venv/

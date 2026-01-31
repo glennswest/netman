@@ -55,6 +55,13 @@ func (s *Server) setupRoutes() {
 	api.HandleFunc("/scan/dns", s.handleTriggerDNSScan).Methods("POST")
 	api.HandleFunc("/scan/switch", s.handleTriggerSwitchScan).Methods("POST")
 
+	// Provisioning API routes
+	api.HandleFunc("/provision/container", s.handleContainerIP).Methods("POST")
+	api.HandleFunc("/provision/dns", s.handleDNSAdd).Methods("POST")
+	api.HandleFunc("/provision/dns", s.handleDNSDelete).Methods("DELETE")
+	api.HandleFunc("/provision/dhcp", s.handleDHCPAdd).Methods("POST")
+	api.HandleFunc("/provision/dhcp", s.handleDHCPDelete).Methods("DELETE")
+
 	// HTMX HTML fragment routes
 	htmx := s.router.PathPrefix("/htmx").Subrouter()
 	htmx.HandleFunc("/stats", s.handleStatsHTML).Methods("GET")

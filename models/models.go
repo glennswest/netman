@@ -66,6 +66,15 @@ type Switch struct {
 	PortCount int    `json:"port_count,omitempty"`
 }
 
+type ContainerReservation struct {
+	ID        int64     `json:"id"`
+	Name      string    `json:"name"`
+	IP        string    `json:"ip"`
+	Network   string    `json:"network"`
+	MAC       string    `json:"mac,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
 type DB struct {
 	*sql.DB
 }
@@ -144,7 +153,17 @@ func initSchema(db *sql.DB) error {
 		port_count INTEGER
 	);
 
+	CREATE TABLE IF NOT EXISTS container_reservations (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		name TEXT UNIQUE NOT NULL,
+		ip TEXT NOT NULL,
+		network TEXT NOT NULL,
+		mac TEXT,
+		created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+	);
+
 	CREATE INDEX IF NOT EXISTS idx_hosts_network ON hosts(network);
+	CREATE INDEX IF NOT EXISTS idx_container_reservations_network ON container_reservations(network);
 	CREATE INDEX IF NOT EXISTS idx_hosts_online ON hosts(is_online);
 	CREATE INDEX IF NOT EXISTS idx_hosts_mac ON hosts(mac_address);
 	CREATE INDEX IF NOT EXISTS idx_activities_timestamp ON activities(timestamp);
@@ -578,4 +597,78 @@ func nullString(s string) sql.NullString {
 		return sql.NullString{}
 	}
 	return sql.NullString{String: s, Valid: true}
+}
+
+// Container Reservation methods
+func (db *DB) GetContainerReservation(name string) (*ContainerReservation, error) {
+	var r ContainerReservation
+	var mac sql.NullString
+	err := db.QueryRow(`SELECT id, name, ip, network, mac, created_at FROM container_reservations WHERE name = ?`, name).
+		Scan(&r.ID, &r.Name, &r.IP, &r.Network, &mac, &r.CreatedAt)
+	if err != nil {
+		return nil, err
+	}
+	if mac.Valid {
+		r.MAC = mac.String
+	}
+	return &r, nil
+}
+
+func (db *DB) GetContainerReservationsForNetwork(network string) ([]ContainerReservation, error) {
+	rows, err := db.Query(`SELECT id, name, ip, network, mac, created_at FROM container_reservations WHERE network = ?`, network)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var reservations []ContainerReservation
+	for rows.Next() {
+		var r ContainerReservation
+		var mac sql.NullString
+		err := rows.Scan(&r.ID, &r.Name, &r.IP, &r.Network, &mac, &r.CreatedAt)
+		if err != nil {
+			return nil, err
+		}
+		if mac.Valid {
+			r.MAC = mac.String
+		}
+		reservations = append(reservations, r)
+	}
+	return reservations, nil
+}
+
+func (db *DB) SaveContainerReservation(r *ContainerReservation) error {
+	_, err := db.Exec(`INSERT INTO container_reservations (name, ip, network, mac) VALUES (?, ?, ?, ?)
+		ON CONFLICT(name) DO UPDATE SET ip = ?, network = ?, mac = ?`,
+		r.Name, r.IP, r.Network, nullString(r.MAC),
+		r.IP, r.Network, nullString(r.MAC))
+	return err
+}
+
+func (db *DB) DeleteContainerReservation(name string) error {
+	_, err := db.Exec(`DELETE FROM container_reservations WHERE name = ?`, name)
+	return err
+}
+
+func (db *DB) GetAllContainerReservations() ([]ContainerReservation, error) {
+	rows, err := db.Query(`SELECT id, name, ip, network, mac, created_at FROM container_reservations ORDER BY network, ip`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var reservations []ContainerReservation
+	for rows.Next() {
+		var r ContainerReservation
+		var mac sql.NullString
+		err := rows.Scan(&r.ID, &r.Name, &r.IP, &r.Network, &mac, &r.CreatedAt)
+		if err != nil {
+			return nil, err
+		}
+		if mac.Valid {
+			r.MAC = mac.String
+		}
+		reservations = append(reservations, r)
+	}
+	return reservations, nil
 }

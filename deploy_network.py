@@ -6,6 +6,13 @@ sys.path.insert(0, '/Volumes/minihome/gwest/projects/mkpod')
 
 import mkpod
 
+# Configure for the 192.168.10.x network (g10 / server network)
+mkpod.set_config(
+    network="192.168.10",
+    gateway="192.168.10.1",
+    bridge="bridge"
+)
+
 # Storage configuration
 mbase = "raid1/volumes"
 

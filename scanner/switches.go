@@ -1,16 +1,35 @@
 package scanner
 
 import (
+	"bufio"
 	"context"
 	"fmt"
+	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/gosnmp/gosnmp"
+	"golang.org/x/crypto/ssh"
 
 	"netman/config"
 	"netman/models"
 )
+
+// SSH type aliases for clarity
+type sshClientConfig = ssh.ClientConfig
+type sshAuthMethod = ssh.AuthMethod
+
+var sshPublicKeys = ssh.PublicKeys
+var sshInsecureIgnoreHostKey = ssh.InsecureIgnoreHostKey
+var sshDial = ssh.Dial
+
+// uplinkPorts stores ports that are connected to other network devices (routers, switches, APs)
+// These should be excluded from host switch/port tracking
+type uplinkCache struct {
+	mu      sync.RWMutex
+	uplinks map[string]map[string]bool // switch name -> port name -> true
+}
 
 // SNMP OIDs for MAC address tables
 const (
@@ -29,12 +48,20 @@ const (
 	oidDot1qTpFdbPort = ".1.3.6.1.2.1.17.7.1.2.2.1.2"
 )
 
+// Global uplink cache
+var uplinkPortCache = &uplinkCache{
+	uplinks: make(map[string]map[string]bool),
+}
+
 func (s *Scanner) switchScanLoop(ctx context.Context) {
 	if len(s.cfg.Switches) == 0 {
 		return
 	}
 
 	time.Sleep(20 * time.Second)
+
+	// Discover uplinks before first switch scan
+	s.discoverUplinks()
 	s.scanAllSwitches()
 
 	ticker := time.NewTicker(time.Duration(s.cfg.SwitchScanInterval) * time.Second)
@@ -45,9 +72,133 @@ func (s *Scanner) switchScanLoop(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+			s.discoverUplinks()
 			s.scanAllSwitches()
 		}
 	}
+}
+
+// discoverUplinks queries MikroTik routers via SSH to find LLDP/MNDP neighbors
+// and builds a list of uplink ports for each switch
+func (s *Scanner) discoverUplinks() {
+	s.db.AddLog("debug", "switch", "Discovering uplink ports via LLDP/MNDP")
+
+	uplinkPortCache.mu.Lock()
+	defer uplinkPortCache.mu.Unlock()
+
+	// Clear old cache
+	uplinkPortCache.uplinks = make(map[string]map[string]bool)
+
+	// Query each router for neighbors
+	for _, rc := range s.routers {
+		client, err := s.getSSHClient(rc)
+		if err != nil {
+			s.db.AddLog("debug", "switch", fmt.Sprintf("Cannot get SSH client for %s: %v", rc.config.Name, err))
+			continue
+		}
+
+		session, err := client.NewSession()
+		if err != nil {
+			continue
+		}
+
+		out, err := session.CombinedOutput("/ip/neighbor/print")
+		session.Close()
+
+		if err != nil {
+			s.db.AddLog("debug", "switch", fmt.Sprintf("Failed to get neighbors from %s: %v", rc.config.Name, err))
+			continue
+		}
+
+		// Parse neighbor output and extract interface -> identity mappings
+		s.parseNeighborsForUplinks(string(out), rc.config.Name)
+	}
+
+	// Also query switches that are MikroTik devices
+	for _, sw := range s.cfg.Switches {
+		// Try to SSH to the switch
+		key, err := loadPrivateKey(s.cfg.DefaultKeyFile)
+		if err != nil {
+			continue
+		}
+
+		sshConfig := &sshClientConfig{
+			User: "admin",
+			Auth: []sshAuthMethod{
+				sshPublicKeys(key),
+			},
+			HostKeyCallback: sshInsecureIgnoreHostKey(),
+			Timeout:         5 * time.Second,
+		}
+
+		client, err := sshDial("tcp", sw.Host+":22", sshConfig)
+		if err != nil {
+			s.db.AddLog("debug", "switch", fmt.Sprintf("Cannot SSH to switch %s: %v", sw.Name, err))
+			continue
+		}
+
+		session, err := client.NewSession()
+		if err != nil {
+			client.Close()
+			continue
+		}
+
+		out, err := session.CombinedOutput("/ip/neighbor/print")
+		session.Close()
+		client.Close()
+
+		if err != nil {
+			continue
+		}
+
+		s.parseNeighborsForUplinks(string(out), sw.Name)
+	}
+
+	// Log discovered uplinks
+	for switchName, ports := range uplinkPortCache.uplinks {
+		portList := make([]string, 0, len(ports))
+		for port := range ports {
+			portList = append(portList, port)
+		}
+		s.db.AddLog("debug", "switch", fmt.Sprintf("Switch %s uplink ports: %v", switchName, portList))
+	}
+}
+
+// parseNeighborsForUplinks parses MikroTik neighbor output and marks uplink ports
+func (s *Scanner) parseNeighborsForUplinks(output, deviceName string) {
+	// MikroTik neighbor output format:
+	// #  INTERFACE     ADDRESS        MAC-ADDRESS        IDENTITY
+	// 0  ether4        192.168.1.253  18:FD:74:13:56:60  cap02.gw.lo
+	//    bridge
+
+	scanner := bufio.NewScanner(strings.NewReader(output))
+	interfaceRe := regexp.MustCompile(`^\s*\d+\s+(\S+)\s+`)
+
+	if uplinkPortCache.uplinks[deviceName] == nil {
+		uplinkPortCache.uplinks[deviceName] = make(map[string]bool)
+	}
+
+	for scanner.Scan() {
+		line := scanner.Text()
+		if matches := interfaceRe.FindStringSubmatch(line); len(matches) > 1 {
+			iface := matches[1]
+			// Skip bridge interfaces themselves, we want physical ports
+			if !strings.HasPrefix(iface, "bridge") {
+				uplinkPortCache.uplinks[deviceName][iface] = true
+			}
+		}
+	}
+}
+
+// isUplinkPort checks if a port on a switch is an uplink
+func isUplinkPort(switchName, portName string) bool {
+	uplinkPortCache.mu.RLock()
+	defer uplinkPortCache.mu.RUnlock()
+
+	if ports, ok := uplinkPortCache.uplinks[switchName]; ok {
+		return ports[portName]
+	}
+	return false
 }
 
 func (s *Scanner) scanAllSwitches() {
@@ -94,6 +245,9 @@ func (s *Scanner) scanSwitch(sw config.SwitchConfig) {
 	s.db.AddLog("info", "switch", fmt.Sprintf("Switch %s: found %d MAC entries", sw.Name, len(macTable)))
 
 	// Update hosts with switch/port info
+	skippedUplinks := 0
+	updatedHosts := 0
+
 	for mac, bridgePort := range macTable {
 		ifIndex, ok := portToIfIndex[bridgePort]
 		if !ok {
@@ -105,12 +259,21 @@ func (s *Scanner) scanSwitch(sw config.SwitchConfig) {
 			portName = name
 		}
 
+		// Skip uplink ports - these show upstream devices, not directly connected hosts
+		if isUplinkPort(sw.Name, portName) {
+			skippedUplinks++
+			continue
+		}
+
 		// Normalize MAC format
 		normalizedMAC := normalizeMACForDB(mac)
 
 		// Update host record
 		s.db.UpdateHostSwitchPort(normalizedMAC, sw.Name, portName)
+		updatedHosts++
 	}
+
+	s.db.AddLog("debug", "switch", fmt.Sprintf("Switch %s: updated %d hosts, skipped %d on uplink ports", sw.Name, updatedHosts, skippedUplinks))
 }
 
 func (s *Scanner) getInterfaceNames(snmp *gosnmp.GoSNMP) map[int]string {
