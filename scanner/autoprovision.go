@@ -314,6 +314,27 @@ func (ap *AutoProvisioner) provisionServer(mac string, mapping ServerPortMapping
 		Network:   "192.168.10.0/24",
 		Message:   fmt.Sprintf("Auto-provisioning completed for %s", mapping.ServerName),
 	})
+
+	// Notify other services about the new/updated server
+	ap.notifyServices()
+}
+
+// notifyServices tells pxemanager and console to refresh their host data
+func (ap *AutoProvisioner) notifyServices() {
+	client := &http.Client{Timeout: 5 * time.Second}
+
+	// Notify PXE Manager to lookup hostnames from netman
+	go func() {
+		resp, err := client.Post("http://pxe.g10.lo:8080/api/hosts/lookup-hostnames", "application/json", nil)
+		if err != nil {
+			ap.db.AddLog("debug", "autoprovision", fmt.Sprintf("Failed to notify pxemanager: %v", err))
+			return
+		}
+		resp.Body.Close()
+		ap.db.AddLog("debug", "autoprovision", "Notified pxemanager to refresh hostnames")
+	}()
+
+	// Console refreshes automatically from netman, no notification needed
 }
 
 func (ap *AutoProvisioner) findIPByMAC(mac string) string {
