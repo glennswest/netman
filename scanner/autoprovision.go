@@ -423,6 +423,9 @@ func (ap *AutoProvisioner) setupAllInterfaces(bmInfo *BaremetalResponse, mapping
 			ap.db.AddLog("debug", "autoprovision", fmt.Sprintf("Failed to create reverse DNS for %s: %v", targetIP, err))
 		}
 
+		// Delete any stale entries for this MAC with different IPs
+		ap.cleanupStaleEntries(mac, targetIP)
+
 		// Add to hosts database
 		now := time.Now()
 		host := &models.Host{
@@ -441,6 +444,22 @@ func (ap *AutoProvisioner) setupAllInterfaces(bmInfo *BaremetalResponse, mapping
 	}
 
 	return nil
+}
+
+// cleanupStaleEntries deletes host entries for a MAC that have different IPs (old dynamic addresses)
+func (ap *AutoProvisioner) cleanupStaleEntries(mac, correctIP string) {
+	// Check g10 network for stale entries
+	hosts, err := ap.db.GetHosts("192.168.10.0/24")
+	if err != nil {
+		return
+	}
+
+	for _, h := range hosts {
+		if strings.EqualFold(h.MACAddress, mac) && h.IPAddress != correctIP {
+			ap.db.AddLog("info", "autoprovision", fmt.Sprintf("Deleting stale entry: %s (MAC %s moved to %s)", h.IPAddress, mac, correctIP))
+			ap.db.DeleteHost(h.ID)
+		}
+	}
 }
 
 func (ap *AutoProvisioner) configureIPMI(mapping ServerPortMapping, currentServerIP string) error {
