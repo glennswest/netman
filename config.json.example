@@ -1,0 +1,33 @@
+{
+  "routers": [
+    {
+      "name": "main",
+      "host": "192.168.1.1",
+      "user": "admin",
+      "key_file": "/root/.ssh/id_rsa",
+      "dns_server": "dnsx.gw.lo"
+    },
+    {
+      "name": "lab",
+      "host": "192.168.10.1",
+      "user": "admin",
+      "dns_server": "dnsx.gw.lo"
+    }
+  ],
+  "switches": [
+    {
+      "name": "core-sw",
+      "host": "192.168.1.2",
+      "community": "public",
+      "model": "Cisco 2960"
+    },
+    {
+      "name": "lab-sw",
+      "host": "192.168.10.2",
+      "community": "public"
+    }
+  ],
+  "static_networks": [
+    "172.16.0.0/24"
+  ]
+}
