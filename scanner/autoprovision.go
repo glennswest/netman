@@ -290,16 +290,28 @@ func (ap *AutoProvisioner) provisionServer(mac string, mapping ServerPortMapping
 	ap.db.AddLog("info", "autoprovision", fmt.Sprintf("Baremetalservices responded for %s: %d interfaces",
 		mapping.ServerName, len(bmInfo.Interfaces)))
 
-	// Step 3: Configure both ethernet interfaces
+	// Step 3: Configure both ethernet interfaces (DHCP reservations and DNS)
 	if err := ap.setupAllInterfaces(bmInfo, mapping); err != nil {
 		ap.db.AddLog("error", "autoprovision", fmt.Sprintf("Failed to setup interfaces for %s: %v", mapping.ServerName, err))
 		return
 	}
 
-	// Step 4: Configure IPMI (use the primary "a" interface IP to reach baremetalservices)
+	// Step 4: Configure IPMI first (so we can use it to power cycle)
 	if err := ap.configureIPMI(mapping, currentIP); err != nil {
 		ap.db.AddLog("error", "autoprovision", fmt.Sprintf("Failed to configure IPMI for %s: %v", mapping.ServerName, err))
-		// Don't return - IPMI config failure shouldn't block the rest
+		// Don't return - try to continue with reboot anyway
+	}
+
+	// Step 5: Power cycle via local IPMI to pick up reserved IPs
+	ap.db.AddLog("info", "autoprovision", fmt.Sprintf("Power cycling %s via IPMI to apply DHCP reservations", mapping.ServerName))
+	ap.powerCycleServer(currentIP)
+
+	// Wait for server to come back at the reserved IP
+	newIP := mapping.G10IP_A
+	ap.db.AddLog("info", "autoprovision", fmt.Sprintf("Waiting for %s to PXE boot at %s", mapping.ServerName, newIP))
+	if !ap.waitForServer(newIP, 180) {
+		ap.db.AddLog("error", "autoprovision", fmt.Sprintf("Server %s did not come back at %s after power cycle", mapping.ServerName, newIP))
+		return
 	}
 
 	// Mark as successfully provisioned
@@ -465,6 +477,31 @@ func (ap *AutoProvisioner) setupAllInterfaces(bmInfo *BaremetalResponse, mapping
 	}
 
 	return nil
+}
+
+// powerCycleServer uses local ipmitool to power cycle the server
+func (ap *AutoProvisioner) powerCycleServer(ip string) {
+	// Use SSH to run ipmitool chassis power cycle on the server itself
+	cmd := fmt.Sprintf("ssh -o StrictHostKeyChecking=no -o ConnectTimeout=5 root@%s 'ipmitool chassis power cycle'", ip)
+	exec.Command("sh", "-c", cmd).Run()
+}
+
+// waitForServer waits for a server to become reachable at the given IP
+func (ap *AutoProvisioner) waitForServer(ip string, timeoutSeconds int) bool {
+	client := &http.Client{Timeout: 5 * time.Second}
+	deadline := time.Now().Add(time.Duration(timeoutSeconds) * time.Second)
+
+	for time.Now().Before(deadline) {
+		resp, err := client.Get(fmt.Sprintf("http://%s:8080/", ip))
+		if err == nil {
+			resp.Body.Close()
+			if resp.StatusCode == http.StatusOK {
+				return true
+			}
+		}
+		time.Sleep(10 * time.Second)
+	}
+	return false
 }
 
 // cleanupStaleEntries deletes host entries for a MAC that have different IPs (old dynamic addresses)
