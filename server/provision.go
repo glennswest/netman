@@ -130,7 +130,7 @@ func (s *Server) handleDNSAdd(w http.ResponseWriter, r *http.Request) {
 	zone := extractZone(req.Name)
 	record := strings.TrimSuffix(req.Name, "."+zone)
 
-	cmd := exec.Command("ssh", fmt.Sprintf("root@%s", dnsServer),
+	cmd := exec.Command("ssh", "-o", "StrictHostKeyChecking=accept-new", fmt.Sprintf("root@%s", dnsServer),
 		fmt.Sprintf("pdnsutil add-record %s %s %s %s", zone, record, req.Type, req.Value))
 	output, err := cmd.CombinedOutput()
 	if err != nil {
@@ -171,7 +171,7 @@ func (s *Server) handleDNSDelete(w http.ResponseWriter, r *http.Request) {
 	dnsServer := s.scanner.GetDNSServer()
 	zone := extractZone(req.Name)
 
-	cmd := exec.Command("ssh", fmt.Sprintf("root@%s", dnsServer),
+	cmd := exec.Command("ssh", "-o", "StrictHostKeyChecking=accept-new", fmt.Sprintf("root@%s", dnsServer),
 		fmt.Sprintf("pdnsutil delete-rrset %s %s %s", zone, req.Name, req.Type))
 	output, err := cmd.CombinedOutput()
 	if err != nil {
@@ -212,7 +212,7 @@ func (s *Server) handleDHCPAdd(w http.ResponseWriter, r *http.Request) {
 		comment = "netman-reservation"
 	}
 
-	cmd := exec.Command("ssh", fmt.Sprintf("admin@%s", router),
+	cmd := exec.Command("ssh", "-o", "StrictHostKeyChecking=accept-new", fmt.Sprintf("admin@%s", router),
 		fmt.Sprintf("/ip/dhcp-server/lease/add address=%s mac-address=%s server=%s comment=\"%s\"",
 			req.IP, req.MAC, server, comment))
 	output, err := cmd.CombinedOutput()
@@ -255,7 +255,7 @@ func (s *Server) handleDHCPDelete(w http.ResponseWriter, r *http.Request) {
 		findExpr = fmt.Sprintf("mac-address=%s", req.MAC)
 	}
 
-	cmd := exec.Command("ssh", fmt.Sprintf("admin@%s", router),
+	cmd := exec.Command("ssh", "-o", "StrictHostKeyChecking=accept-new", fmt.Sprintf("admin@%s", router),
 		fmt.Sprintf("/ip/dhcp-server/lease/remove [find %s]", findExpr))
 	output, err := cmd.CombinedOutput()
 	if err != nil {
@@ -332,7 +332,7 @@ func (s *Server) createDNSForContainer(name, ip string) {
 	record := strings.TrimSuffix(name, "."+zone)
 
 	// Add A record
-	cmd := exec.Command("ssh", fmt.Sprintf("root@%s", dnsServer),
+	cmd := exec.Command("ssh", "-o", "StrictHostKeyChecking=accept-new", fmt.Sprintf("root@%s", dnsServer),
 		fmt.Sprintf("pdnsutil add-record %s %s A %s", zone, record, ip))
 	cmd.Run()
 
@@ -349,7 +349,7 @@ func (s *Server) createReverseDNS(ip, hostname, dnsServer string) {
 	reverseZone := fmt.Sprintf("%s.%s.%s.in-addr.arpa", parts[2], parts[1], parts[0])
 	ptrRecord := parts[3]
 
-	cmd := exec.Command("ssh", fmt.Sprintf("root@%s", dnsServer),
+	cmd := exec.Command("ssh", "-o", "StrictHostKeyChecking=accept-new", fmt.Sprintf("root@%s", dnsServer),
 		fmt.Sprintf("pdnsutil add-record %s %s PTR %s", reverseZone, ptrRecord, hostname))
 	cmd.Run()
 }
