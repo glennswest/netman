@@ -335,18 +335,37 @@ func (ap *AutoProvisioner) provisionServer(mac string, mapping ServerPortMapping
 func (ap *AutoProvisioner) notifyServices() {
 	client := &http.Client{Timeout: 5 * time.Second}
 
-	// Notify PXE Manager to lookup hostnames from netman
+	// Notify PXE Manager to lookup hostnames and auto-configure IPMI
 	go func() {
+		// First lookup hostnames
 		resp, err := client.Post("http://pxe.g10.lo:8080/api/hosts/lookup-hostnames", "application/json", nil)
 		if err != nil {
-			ap.db.AddLog("debug", "autoprovision", fmt.Sprintf("Failed to notify pxemanager: %v", err))
+			ap.db.AddLog("debug", "autoprovision", fmt.Sprintf("Failed to notify pxemanager (hostnames): %v", err))
+		} else {
+			resp.Body.Close()
+		}
+
+		// Then auto-configure IPMI
+		resp, err = client.Post("http://pxe.g10.lo:8080/api/hosts/auto-configure", "application/json", nil)
+		if err != nil {
+			ap.db.AddLog("debug", "autoprovision", fmt.Sprintf("Failed to notify pxemanager (auto-configure): %v", err))
+		} else {
+			resp.Body.Close()
+		}
+
+		ap.db.AddLog("debug", "autoprovision", "Notified pxemanager to refresh hostnames and auto-configure IPMI")
+	}()
+
+	// Notify Console to refresh server list from netman
+	go func() {
+		resp, err := client.Post("http://console.g11.lo/api/refresh", "application/json", nil)
+		if err != nil {
+			ap.db.AddLog("debug", "autoprovision", fmt.Sprintf("Failed to notify console: %v", err))
 			return
 		}
 		resp.Body.Close()
-		ap.db.AddLog("debug", "autoprovision", "Notified pxemanager to refresh hostnames")
+		ap.db.AddLog("debug", "autoprovision", "Notified console to refresh server list")
 	}()
-
-	// Console refreshes automatically from netman, no notification needed
 }
 
 func (ap *AutoProvisioner) findIPByMAC(mac string) string {
@@ -609,9 +628,23 @@ func (ap *AutoProvisioner) setupIPMINetwork(mapping ServerPortMapping, currentSe
 }
 
 func (ap *AutoProvisioner) createDHCPReservation(ip, mac, comment, server string) error {
-	// Use SSH to create DHCP reservation on rose
+	mac = strings.ToUpper(mac)
+
+	// First, remove any dynamic leases for this MAC (to avoid duplicates)
+	removeDynamicCmd := fmt.Sprintf("/ip/dhcp-server/lease/remove [find where mac-address=%s and dynamic=yes]", mac)
+	ap.runRouterCommand("192.168.1.88", removeDynamicCmd) // Ignore errors - may not exist
+
+	// Also remove any dynamic lease at this IP address
+	removeIPCmd := fmt.Sprintf("/ip/dhcp-server/lease/remove [find where address=%s and dynamic=yes]", ip)
+	ap.runRouterCommand("192.168.1.88", removeIPCmd) // Ignore errors
+
+	// Check if reservation already exists for this MAC
+	checkCmd := fmt.Sprintf("/ip/dhcp-server/lease/print count-only where mac-address=%s and dynamic=no", mac)
+	ap.runRouterCommand("192.168.1.88", checkCmd) // Just for logging
+
+	// Create the reservation
 	sshCmd := fmt.Sprintf("/ip/dhcp-server/lease/add address=%s mac-address=%s server=%s comment=%s",
-		ip, strings.ToUpper(mac), server, comment)
+		ip, mac, server, comment)
 
 	return ap.runRouterCommand("192.168.1.88", sshCmd)
 }
